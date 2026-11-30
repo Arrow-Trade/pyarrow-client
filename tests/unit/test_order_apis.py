@@ -206,3 +206,66 @@ def test_order_margin_mcxfo(arrow_client):
     import json
     payload = json.loads(responses.calls[0].request.body)
     assert payload["exchange"] == "MCXFO"
+
+
+@responses.activate
+def test_place_scheduled_order(arrow_client):
+    import json
+    url = f"{arrow_client.root_url}/order/scheduled"
+    responses.add(responses.POST, url, json={
+        "status": "success",
+        "data": {"orderNo": "SCH1", "triggerAt": "2026-11-30T13:47:00", "message": "order created successfully"},
+    }, status=200)
+
+    data = arrow_client.place_scheduled_order(
+        exchange=Exchange.NSE, symbol="IDEA-EQ", quantity=1, product=ProductType.CNC,
+        order_type=OrderType.MARKET, transaction_type=TransactionType.BUY, price=0,
+        validity=Retention.DAY, execution_time="13:47",
+    )
+    assert data["orderNo"] == "SCH1"
+    body = json.loads(responses.calls[0].request.body)
+    assert body["executionTime"] == "13:47"
+    assert body["order"] == "MKT"
+    assert "triggerPrice" not in body
+
+
+@responses.activate
+def test_get_scheduled_orders(arrow_client):
+    url = f"{arrow_client.root_url}/order/scheduled"
+    responses.add(responses.GET, url, json={"status": "success", "data": [{"id": "SCH1", "orderStatus": "pending"}]}, status=200)
+    assert arrow_client.get_scheduled_orders()[0]["orderStatus"] == "pending"
+
+
+@responses.activate
+def test_modify_scheduled_order(arrow_client):
+    import json
+    url = f"{arrow_client.root_url}/order/scheduled/SCH1"
+    responses.add(responses.PATCH, url, json={"status": "success", "data": {"message": "order modified successfully"}}, status=200)
+
+    msg = arrow_client.modify_scheduled_order(
+        order_id="SCH1", quantity=2, product=ProductType.CNC, order_type=OrderType.LIMIT,
+        price=7.5, validity=Retention.DAY, execution_time="14:00",
+    )
+    assert msg == "order modified successfully"
+    body = json.loads(responses.calls[0].request.body)
+    assert body == {"quantity": "2", "product": "C", "order": "LMT", "price": "7.5", "validity": "DAY", "executionTime": "14:00"}
+
+
+@responses.activate
+def test_cancel_scheduled_order(arrow_client):
+    url = f"{arrow_client.root_url}/order/scheduled/SCH1"
+    responses.add(responses.DELETE, url, json={"status": "success", "data": {"message": "order cancelled successfully"}}, status=200)
+    assert arrow_client.cancel_scheduled_order("SCH1") == "order cancelled successfully"
+
+
+@responses.activate
+def test_cancel_scheduled_orders_sends_ids_as_json_body(arrow_client):
+    import json
+    url = f"{arrow_client.root_url}/order/scheduled"
+    statuses = {"SCH1": "order cancelled successfully", "SCH2": "order already in terminal status"}
+    responses.add(responses.DELETE, url, json={"status": "success", "data": {"statuses": statuses, "message": "orders cancelled successfully"}}, status=200)
+
+    assert arrow_client.cancel_scheduled_orders(["SCH1", "SCH2"]) == statuses
+    request = responses.calls[0].request
+    assert json.loads(request.body) == {"ids": ["SCH1", "SCH2"]}
+    assert "?" not in request.url
