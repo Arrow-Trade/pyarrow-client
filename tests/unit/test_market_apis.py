@@ -1,6 +1,8 @@
 import pytest
 import responses
 import urllib.parse
+import json
+from pyarrow_client.exceptions import ArrowException
 from pyarrow_client.connect import ArrowClient
 from pyarrow_client.constants import Exchange, QuoteMode
 
@@ -206,3 +208,55 @@ def test_get_stock_option_symbols(arrow_client):
     from pyarrow_client.arrow_utils import stock_options
     if "RELIANCE" in stock_options:
          pass # Handled locally without network request
+
+@responses.activate
+def test_historical_data_equity(arrow_client):
+    url = f"{arrow_client._routes.get_candle_url()}/"
+    rows = [["2026-12-10T09:15:00+0530", 113000, 114290, 112740, 114200, 1081900]]
+    responses.add(responses.POST, url, json=rows, status=200)
+
+    data = arrow_client.historical_data("NSECM", "5min", "2026-12-10T09:15:00",
+                                        "2026-12-10T09:30:00", symbol="SBIN")
+    assert data == rows
+    sent = json.loads(responses.calls[0].request.body)
+    assert sent == {"exchangeSegment": "NSECM", "interval": "5min", "from": "2026-12-10T09:15:00",
+                    "to": "2026-12-10T09:30:00", "symbol": "SBIN"}
+
+@responses.activate
+def test_historical_data_option_sends_fno_fields(arrow_client):
+    responses.add(responses.POST, f"{arrow_client._routes.get_candle_url()}/", json=[], status=200)
+    arrow_client.historical_data("NSEFO", "day", "2026-12-09T00:00:00", "2026-12-10T23:59:59",
+                                 underlying="NIFTY", expiry="29-Dec-2026", option_type="CE",
+                                 strike=2600000, oi=True)
+    sent = json.loads(responses.calls[0].request.body)
+    assert sent["strike"] == 2600000 and sent["optionType"] == "CE" and sent["oi"] is True
+    assert "symbol" not in sent
+
+@responses.activate
+def test_historical_data_error_uses_error_message(arrow_client):
+    responses.add(responses.POST, f"{arrow_client._routes.get_candle_url()}/",
+                  json={"errorMessage": "too much data requested", "status": "error",
+                        "errorCode": "BadRequestError"}, status=400)
+    with pytest.raises(ArrowException) as exc:
+        arrow_client.historical_data("NSECM", "day", "2020-01-01T00:00:00", "2026-12-10T00:00:00",
+                                     symbol="SBIN")
+    assert exc.value.message == "too much data requested"
+    assert exc.value.code == 400
+
+@responses.activate
+def test_historical_contracts(arrow_client):
+    payload = {"NIFTY": {"2026-12-29": {"CE": [2600000], "PE": [2600000], "FUT": True}}}
+    responses.add(responses.POST, f"{arrow_client._routes.get_candle_url()}/contracts",
+                  json=payload, status=200)
+    data = arrow_client.historical_contracts("NSEFO", "2026-12-01T00:00:00", "2026-12-11T23:59:59",
+                                             underlying="NIFTY")
+    assert data == payload
+    sent = json.loads(responses.calls[0].request.body)
+    assert sent == {"exchangeSegment": "NSEFO", "from": "2026-12-01T00:00:00",
+                    "to": "2026-12-11T23:59:59", "underlying": "NIFTY"}
+
+def test_candle_data_warns_deprecated(arrow_client):
+    with responses.RequestsMock() as rs:
+        rs.add(responses.GET, f"{arrow_client._routes.get_candle_url()}/candle/NSE/3045/day", json=[], status=200)
+        with pytest.warns(DeprecationWarning):
+            arrow_client.candle_data(Exchange.NSE, "3045", "day", "2026-12-09T00:00:00", "2026-12-10T00:00:00")

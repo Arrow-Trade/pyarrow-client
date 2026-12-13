@@ -2,6 +2,7 @@ from datetime import datetime
 import hashlib
 import json
 import logging
+import warnings
 from typing import Any, Dict, List, Optional, Union
 from urllib.parse import urlparse, parse_qs
 
@@ -295,6 +296,60 @@ class ArrowClient(object):
         )
 
     # Historical Data
+    def historical_data(self,
+                        exchange_segment: str,
+                        interval: str,
+                        from_timestamp: str,
+                        to_timestamp: str,
+                        symbol: Optional[str] = None,
+                        underlying: Optional[str] = None,
+                        expiry: Optional[str] = None,
+                        option_type: Optional[str] = None,
+                        strike: Optional[int] = None,
+                        oi: bool = False,
+                        fields: Optional[List[str]] = None,
+                        ) -> Any:
+        """Historical candles via POST https://historical-api.arrow.trade/.
+
+        exchange_segment: NSECM, BSECM, NSEFO, BSEFO or MCXFO.
+        Cash: pass symbol (e.g. "SBIN", no series). F&O: underlying, expiry
+        ("DD-Mon-YYYY"), option_type ("CE", "PE" or "XX" for futures) and, for
+        options, strike in paise. Times are "YYYY-MM-DDTHH:MM:SS" (IST).
+        fields applies only to interval="second". Prices come back in paise.
+        """
+        body: Dict[str, Any] = {
+            "exchangeSegment": exchange_segment,
+            "interval": interval,
+            "from": from_timestamp,
+            "to": to_timestamp,
+        }
+        optional = {"symbol": symbol, "underlying": underlying, "expiry": expiry,
+                    "optionType": option_type, "strike": strike, "fields": fields}
+        body.update({k: v for k, v in optional.items() if v is not None})
+        if oi:
+            body["oi"] = True
+        return self._post(f"{self._routes.get_candle_url()}/", params=body)
+
+    def historical_contracts(self,
+                             exchange_segment: str,
+                             from_timestamp: str,
+                             to_timestamp: str,
+                             underlying: Optional[str] = None,
+                             all: bool = False,
+                             ) -> Dict[str, Any]:
+        """F&O contracts that traded in a date range (at most 1 month), via POST /contracts.
+
+        Returns {underlying: {"YYYY-MM-DD": {"CE": [...], "PE": [...], "FUT": bool}}},
+        strikes in paise. Without underlying, all=False returns index underlyings only.
+        """
+        body: Dict[str, Any] = {"exchangeSegment": exchange_segment,
+                                "from": from_timestamp, "to": to_timestamp}
+        if underlying:
+            body["underlying"] = underlying
+        if all:
+            body["all"] = True
+        return self._post(f"{self._routes.get_candle_url()}/contracts", params=body)
+
     def candle_data(self,
                     exchange: Exchange,
                     token: str,
@@ -303,8 +358,13 @@ class ArrowClient(object):
                     to_timestamp: str,
                     oi: bool = False
                     ) -> Dict[str, Any]:
-
-
+        """Deprecated: the GET /candle endpoint is retired on 1 January 2027. Use historical_data()."""
+        warnings.warn(
+            "candle_data() uses the GET /candle endpoint, which is retired on 1 January 2027; "
+            "use historical_data() instead",
+            DeprecationWarning,
+            stacklevel=2,
+        )
         # Historical API accepts MCX / NSE / BSE — not MCXFO.
         exchange_path = "MCX" if str(exchange).upper() == "MCXFO" else str(exchange)
         url = f"{self._routes.get_candle_url()}/candle/{exchange_path}/{token}/{interval}"
@@ -510,7 +570,9 @@ class ArrowClient(object):
                         # TODO: handle session expiry
                         pass
                     exp = getattr(ex, str(data.get(constants.ERROR_CODE)), ex.GeneralException)
-                    raise exp(data.get(constants.ERROR_MESSAGE, "Unknown Error"), code=r.status_code, method=method, url=url)
+                    # historical-api.arrow.trade sends "errorMessage" instead of "message".
+                    message = data.get(constants.ERROR_MESSAGE) or data.get("errorMessage") or "Unknown Error"
+                    raise exp(message, code=r.status_code, method=method, url=url)
                 return data.get("data", data)
             return data
 
