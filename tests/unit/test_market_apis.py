@@ -260,3 +260,18 @@ def test_candle_data_warns_deprecated(arrow_client):
         rs.add(responses.GET, f"{arrow_client._routes.get_candle_url()}/candle/NSE/3045/day", json=[], status=200)
         with pytest.warns(DeprecationWarning):
             arrow_client.candle_data(Exchange.NSE, "3045", "day", "2026-12-09T00:00:00", "2026-12-10T00:00:00")
+
+@responses.activate
+def test_get_option_chain_sends_depth_and_greeks_only_when_asked(arrow_client):
+    import json
+    url = f"{arrow_client.root_url}/info/option-chain"
+    responses.add(responses.POST, url, json={"status": "success", "data": []}, status=200)
+    responses.add(responses.POST, url, json={"status": "success", "data": []}, status=200)
+
+    arrow_client.get_option_chain("NIFTY", Exchange.INDEX, 10, "21-JUL-2026")
+    arrow_client.get_option_chain("NIFTY", Exchange.INDEX, 10, "21-JUL-2026", depth=1, greeks=True)
+
+    plain = json.loads(responses.calls[0].request.body)
+    assert "depth" not in plain and "greeks" not in plain
+    full = json.loads(responses.calls[1].request.body)
+    assert full["depth"] == "1" and full["greeks"] is True

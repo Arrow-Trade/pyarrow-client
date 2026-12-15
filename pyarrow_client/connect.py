@@ -478,6 +478,85 @@ class ArrowClient(object):
         input_str = f"{self.app_id}:{api_secret}:{request_token}"
         return hashlib.sha256(input_str.encode("utf-8")).hexdigest()
 
+    # Scheduled Orders
+    def place_scheduled_order(self,
+            exchange: Exchange,
+            symbol: str,
+            quantity: int,
+            product: ProductType,
+            order_type: OrderType,
+            transaction_type: TransactionType,
+            price: float,
+            validity: Retention,
+            execution_time: str,
+            disclosed_quantity: int = 0,
+            remarks: Optional[str] = None,
+            trigger_price: Optional[float] = None) -> Dict[str, Any]:
+        """Schedule an order to be sent at execution_time (IST, "HH:MM").
+
+        Returns {"orderNo", "triggerAt", "message"}; orderNo identifies the scheduled order.
+        """
+        params = dict(
+            exchange=str(exchange),
+            symbol=symbol,
+            quantity=str(quantity),
+            disclosedQty=str(disclosed_quantity),
+            product=str(product),
+            order=str(order_type),
+            transactionType=str(transaction_type),
+            price=str(price),
+            validity=str(validity),
+            remarks=remarks or "",
+            executionTime=execution_time,
+        )  # type: Dict[str, Any]
+        if trigger_price is not None:
+            params["triggerPrice"] = str(trigger_price)
+        return self._post(self._routes.SCHEDULED_ORDERS, params=params)
+
+    def get_scheduled_orders(self) -> List[Dict[str, Any]]:
+        """List scheduled orders that trigger today or later, in every status."""
+        return self._get(self._routes.SCHEDULED_ORDERS)
+
+    def modify_scheduled_order(self,
+            order_id: str,
+            quantity: int,
+            product: ProductType,
+            order_type: OrderType,
+            price: float,
+            validity: Retention,
+            execution_time: str,
+            trigger_price: Optional[float] = None) -> str:
+        """Modify a pending scheduled order. Send the current execution_time to keep it."""
+        params = dict(
+            quantity=str(quantity),
+            product=str(product),
+            order=str(order_type),
+            price=str(price),
+            validity=str(validity),
+            executionTime=execution_time,
+        )  # type: Dict[str, Any]
+        if trigger_price is not None:
+            params["triggerPrice"] = str(trigger_price)
+        response = self._patch(
+            self._routes.SCHEDULED_ORDER_BY_ID,
+            url_args={"order_id": order_id},
+            params=params
+        )
+        return response["message"]
+
+    def cancel_scheduled_order(self, order_id: str) -> str:
+        """Cancel a pending scheduled order."""
+        response = self._delete(
+            self._routes.SCHEDULED_ORDER_BY_ID,
+            url_args={"order_id": order_id}
+        )
+        return response["message"]
+
+    def cancel_scheduled_orders(self, order_ids: List[str]) -> Dict[str, str]:
+        """Cancel 1 to 50 pending scheduled orders. Returns a status message per order id."""
+        response = self._delete(self._routes.SCHEDULED_ORDERS, params={"ids": list(order_ids)})
+        return response["statuses"]
+
     # HTTP Route Methods
     def _get(self, route: str, url_args: Optional[Dict[str, str]] = None, params: Any = None) -> Any:
         return self._request("GET", route, url_args, params)
@@ -517,9 +596,9 @@ class ArrowClient(object):
         json_data = None
         query_params_final = query_params
 
-        if method in ["POST", "PUT", "PATCH"]:
+        if method in ["POST", "PUT", "PATCH", "DELETE"]:
             json_data = params
-        elif method in ["GET", "DELETE"] and params:
+        elif method == "GET" and params:
             query_params_final = params
         try:
             r = self.req_session.request(
@@ -622,13 +701,22 @@ class ArrowClient(object):
     def get_option_chain_symbols(self):
         return self._get(self._routes.OPTION_CHAIN_SYMBOLS)
 
-    def get_option_chain(self, underlying: str, exchange: Exchange, count: int, expiry: str) -> Any:
+    def get_option_chain(self, underlying: str, exchange: Exchange, count: int, expiry: str,
+                         depth: int = 0, greeks: bool = False) -> Any:
+        """Fetch the option chain.
+
+        depth=1 adds the best bid and ask to every option; greeks=True adds IV and Greeks.
+        """
         params = dict(
             underlying=str(underlying),
             exchange=str(exchange),
             count=str(count),
             expiry=expiry
-        )
+        )  # type: Dict[str, Any]
+        if depth:
+            params["depth"] = str(depth)
+        if greeks:
+            params["greeks"] = True
         return self._post(self._routes.OPTION_CHAIN, params=params)
 
     def get_greeks(self, instruments: list[tuple[str, Exchange]]) -> Any:
