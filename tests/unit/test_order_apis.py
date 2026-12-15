@@ -1,6 +1,7 @@
 import pytest
 import responses
 from pyarrow_client.connect import ArrowClient
+from pyarrow_client.exceptions import ArrowException
 from pyarrow_client.constants import Exchange, OrderType, ProductType, Retention, TransactionType, Variety
 
 @pytest.fixture
@@ -269,3 +270,41 @@ def test_cancel_scheduled_orders_sends_ids_as_json_body(arrow_client):
     request = responses.calls[0].request
     assert json.loads(request.body) == {"ids": ["SCH1", "SCH2"]}
     assert "?" not in request.url
+
+
+@responses.activate
+def test_place_basket_order(arrow_client):
+    import json
+    url = f"{arrow_client.root_url}/order/regular/basket"
+    responses.add(responses.POST, url, json={
+        "status": "success",
+        "data": {"requestTime": "2026-12-15T10:00:00+05:30", "orderNo": ["26121501000101", "26121501000102"]},
+    }, status=200)
+    leg = dict(exchange=Exchange.NSE, product=ProductType.MIS, order_type=OrderType.LIMIT,
+               transaction_type=TransactionType.BUY, validity=Retention.DAY)
+    data = arrow_client.place_basket_order([
+        dict(leg, symbol="IDEA-EQ", quantity=2, price=8),
+        dict(leg, symbol="AXISBANK-EQ", quantity=1, price=1400),
+    ])
+    assert data["orderNo"] == ["26121501000101", "26121501000102"]
+    body = json.loads(responses.calls[0].request.body)
+    assert body == [
+        {"exchange": "NSE", "symbol": "IDEA-EQ", "quantity": "2", "disclosedQty": "0", "product": "I",
+         "order": "LMT", "transactionType": "B", "price": "8", "validity": "DAY", "remarks": "", "mpp": False},
+        {"exchange": "NSE", "symbol": "AXISBANK-EQ", "quantity": "1", "disclosedQty": "0", "product": "I",
+         "order": "LMT", "transactionType": "B", "price": "1400", "validity": "DAY", "remarks": "", "mpp": False},
+    ]
+
+
+@responses.activate
+def test_place_basket_order_invalid_leg_raises(arrow_client):
+    responses.add(responses.POST, f"{arrow_client.root_url}/order/regular/basket",
+                  json={"status": "failure", "message": "invalid trading symbol at index 1", "errorCode": 400},
+                  status=400)
+    leg = dict(exchange=Exchange.NSE, symbol="IDEA-EQ", quantity=1, product=ProductType.MIS,
+               order_type=OrderType.LIMIT, transaction_type=TransactionType.BUY, price=1, validity=Retention.DAY)
+    with pytest.raises(ArrowException) as exc:
+        arrow_client.place_basket_order([leg, dict(leg, symbol="NOPE")])
+    assert "index 1" in exc.value.message
+    with pytest.raises(ValueError):
+        arrow_client.place_basket_order([])

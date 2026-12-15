@@ -87,6 +87,37 @@ class ArrowClient(object):
             mpp: bool = False,
             trigger_price: Optional[float] = None) -> str:
 
+        params = self._order_params(exchange, symbol, quantity, product, order_type, transaction_type,
+                                    price, validity, disclosed_quantity, remarks, mpp, trigger_price)
+        response = self._post(
+            self._routes.PLACE_ORDER,
+            url_args={"variety": str(variety)},
+            params=params
+        )
+        return response["orderNo"]
+
+    def place_basket_order(self, orders: List[Dict[str, Any]]) -> Dict[str, Any]:
+        """Place 1 to 50 regular orders in one call (POST /order/regular/basket).
+
+        Each item takes place_order's keyword arguments (variety excluded):
+        exchange, symbol, quantity, product, order_type, transaction_type, price,
+        validity, and optionally disclosed_quantity, remarks, mpp, trigger_price.
+
+        Every leg is validated first; if one is invalid nothing is placed and
+        ArrowException names its index. Returns {"orderNo": [...], "requestTime"},
+        one order number per leg in request order. The exchange can still reject a
+        leg on its own, so check each order number in the order book.
+        """
+        if not 1 <= len(orders) <= 50:
+            raise ValueError("place_basket_order takes 1 to 50 orders, got %d" % len(orders))
+        params = [self._order_params(**order) for order in orders]
+        return self._post(self._routes.BASKET_ORDER, params=params)
+
+    @staticmethod
+    def _order_params(exchange: Exchange, symbol: str, quantity: int, product: ProductType,
+                      order_type: OrderType, transaction_type: TransactionType, price: float,
+                      validity: Retention, disclosed_quantity: int = 0, remarks: Optional[str] = None,
+                      mpp: bool = False, trigger_price: Optional[float] = None) -> Dict[str, Any]:
         params = dict(
             exchange=str(exchange),
             symbol=symbol,
@@ -102,12 +133,7 @@ class ArrowClient(object):
         )  # type: Dict[str, Any]
         if trigger_price is not None:
             params["triggerPrice"] = "{price}".format(price=trigger_price)
-        response = self._post(
-            self._routes.PLACE_ORDER,
-            url_args={"variety": str(variety)},
-            params=params
-        )
-        return response["orderNo"]
+        return params
 
     def set_token(self, token: str) -> None:
         self._token = token

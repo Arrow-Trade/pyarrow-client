@@ -55,6 +55,7 @@ class _PATHS(BaseEnum):
     # Orders
     GET_ORDER_BY_ID = "/order/{order_id}"
     PLACE_ORDER = "/order/{variety}"
+    BASKET_ORDER = "/order/regular/basket"
     UPDATE_ORDER_BY_ID = "/order/regular/{order_id}"
     DELETE_ORDER = "/order/regular/{order_id}"
     SCHEDULED_ORDERS = "/order/scheduled"
